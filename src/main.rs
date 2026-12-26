@@ -1,4 +1,11 @@
-use axum::{Json, Router, http::StatusCode, routing::get, routing::post};
+use axum::{Json, Router, 
+    http::{StatusCode, HeaderMap}, 
+    routing::{get, post},
+    middleware::{from_fn, Next}, 
+    extract::Request,
+    response::Response
+};
+use bcrypt;
 use dotenvy::dotenv;
 use lettre::message::{Mailbox, header::ContentType};
 use lettre::transport::smtp::authentication::Credentials;
@@ -6,11 +13,14 @@ use lettre::{Message, SmtpTransport, Transport};
 use serde::{Deserialize, Serialize};
 use tracing::{Level, info};
 use tracing_subscriber;
+use tower_http::{trace::TraceLayer};
+use tower::ServiceBuilder;
 
 #[derive(Serialize, Deserialize)]
 struct NewEmail {
     email: String,
     body: String,
+    hash: String,
 }
 
 #[tokio::main]
@@ -22,7 +32,8 @@ async fn main() -> Result<(), StatusCode> {
     let app = Router::new()
         // `GET /` goes to `base`
         .route("/", get(base))
-        .route("/sendEmail", post(email_sending));
+        .route("/sendEmail", post(email_sending))
+        .layer(from_fn(authenticate_hash));
 
     // run our app with hyper, listening globally on port 5000
     let listener = tokio::net::TcpListener::bind("0.0.0.0:5000").await.unwrap();
@@ -47,6 +58,9 @@ async fn email_sending(Json(new_email): Json<NewEmail>) {
         std::env::var("EMAIL_DESTINATION_NAME").expect("EMAIL_DESTINATION_NAME must be set!");
     let email_destination_address =
         std::env::var("EMAIL_DESTINATION_ADDRESS").expect("EMAIL_DESTINATION_ADDRESS must be set!");
+    let secret: String = std::env::var("SECRET").expect("SECRET must be set!");
+
+    
 
     let email = Message::builder()
         .from(Mailbox::new(
@@ -79,4 +93,33 @@ async fn email_sending(Json(new_email): Json<NewEmail>) {
         Ok(_) => println!("Email sent successfully!"),
         Err(e) => panic!("Could not send email: {e:?}"),
     }
+}
+
+async fn authenticate_hash(
+    header: HeaderMap, 
+    request: Request, 
+    next: Next
+) -> Result<Response, StatusCode> {
+    match get_token(&header){
+        Some (token) if token_is_valid(token) => {
+            let response = next.run(request).await;
+            Ok(response)
+        }
+        _ => {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }
+}
+
+fn get_token(headers: &HeaderMap) -> Option<&str> {
+    if headers.contains_key("hash") {
+        let token = headers.get("hash");
+        Some(token.as_ref());
+    } else {
+        None
+    }
+}
+
+fn token_is_valid(token: &str) -> bool {
+    // ...
 }
