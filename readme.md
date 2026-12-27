@@ -1,9 +1,9 @@
-#Disclaimer
+# Disclaimer  
 This whole project is an exercise while I learn and experiment with Rust. It's meant to handle JSON sent ot the endpoint and send an email through a defined SMTP server.
 **It's by no means complete, production ready, or even best-practice following code at this stage. Treat it simply as learning and messing around!**  
 That being said, comments, tips, and guidance are always welcome c:
 
-#Readme
+# Readme  
 Right now it's just a simple email forwarder that works through  SMTP.  
 Expects following in .env  
 SMTP_USERNAME= SMTP server credentials  
