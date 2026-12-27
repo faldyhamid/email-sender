@@ -243,6 +243,7 @@ dependencies = [
  "lettre",
  "serde",
  "serde_json",
+ "subtle",
  "tokio",
  "tracing",
  "tracing-subscriber",

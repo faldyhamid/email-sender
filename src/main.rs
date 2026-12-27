@@ -1,9 +1,11 @@
-use axum::{Json, Router, 
-    http::{StatusCode, HeaderMap}, 
+use axum::{
+    Json, 
+    Router, 
+    extract::Request, 
+    http::{HeaderMap, StatusCode}, 
+    middleware::{Next, from_fn}, 
+    response::Response, 
     routing::{get, post},
-    middleware::{from_fn, Next}, 
-    extract::Request,
-    response::Response
 };
 use bcrypt;
 use dotenvy::dotenv;
@@ -11,16 +13,14 @@ use lettre::message::{Mailbox, header::ContentType};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 use tracing::{Level, info};
 use tracing_subscriber;
-use tower_http::{trace::TraceLayer};
-use tower::ServiceBuilder;
 
 #[derive(Serialize, Deserialize)]
 struct NewEmail {
     email: String,
     body: String,
-    hash: String,
 }
 
 #[tokio::main]
@@ -29,15 +29,20 @@ async fn main() -> Result<(), StatusCode> {
     tracing_subscriber::fmt().with_max_level(Level::INFO).init();
 
     // build our application with a route
-    let app = Router::new()
+    let public_routes = Router::new()
         // `GET /` goes to `base`
-        .route("/", get(base))
+        .route("/", get(base));
+
+    let protected_routes = Router::new()
         .route("/sendEmail", post(email_sending))
         .layer(from_fn(authenticate_hash));
 
+    let app = public_routes.merge(protected_routes);
+
+
     // run our app with hyper, listening globally on port 5000
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:5000").await.unwrap();
-    info!("Server is running on http://0.0.0.0:5000");
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:5173").await.unwrap();
+    info!("Server is running on http://0.0.0.0:5173");
     axum::serve(listener, app).await.unwrap();
 
     Ok(())
@@ -58,9 +63,7 @@ async fn email_sending(Json(new_email): Json<NewEmail>) {
         std::env::var("EMAIL_DESTINATION_NAME").expect("EMAIL_DESTINATION_NAME must be set!");
     let email_destination_address =
         std::env::var("EMAIL_DESTINATION_ADDRESS").expect("EMAIL_DESTINATION_ADDRESS must be set!");
-    let secret: String = std::env::var("SECRET").expect("SECRET must be set!");
-
-    
+    //let secret: String = std::env::var("SECRET").expect("SECRET must be set!");
 
     let email = Message::builder()
         .from(Mailbox::new(
@@ -96,30 +99,32 @@ async fn email_sending(Json(new_email): Json<NewEmail>) {
 }
 
 async fn authenticate_hash(
-    header: HeaderMap, 
-    request: Request, 
-    next: Next
+    header: HeaderMap,
+    request: Request,
+    next: Next,
 ) -> Result<Response, StatusCode> {
-    match get_token(&header){
-        Some (token) if token_is_valid(token) => {
+    match get_token(&header) {
+        Some(token) if token_is_valid(token) => {
             let response = next.run(request).await;
             Ok(response)
         }
-        _ => {
-            Err(StatusCode::UNAUTHORIZED)
-        }
+        _ => Err(StatusCode::UNAUTHORIZED),
     }
 }
 
 fn get_token(headers: &HeaderMap) -> Option<&str> {
-    if headers.contains_key("hash") {
-        let token = headers.get("hash");
-        Some(token.as_ref());
-    } else {
-        None
-    }
+    let token = headers.get("hash")?.to_str().ok()?;
+    Some(token)
 }
 
 fn token_is_valid(token: &str) -> bool {
-    // ...
+    let provided_token = token.as_bytes();
+    let expected_string = String::from("UltraSecret");
+    let expected_token = expected_string.as_bytes();
+
+    if provided_token.len() != expected_token.len() {
+        return false;
+    }
+
+    provided_token.ct_eq(expected_token).into()
 }
